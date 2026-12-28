@@ -4,9 +4,14 @@
 # GitHub fornisce il Mac (macOS + Xcode), NON i driver Exynos/Mali:
 # i driver/piattaforma sono nel nostro zip (overlay platform-exynos7885/),
 # compilati a parte come verifica, non ancora integrati nel kernel.
-# La build kernel puo' fallire: XNU chiede SDKROOT=macosx.internal,
-# SDK interno Apple assente nel runner pubblico. Il log viene caricato
-# comunque come artefatto.
+# La build kernel viene provata due volte, in sequenza:
+#   1) SDK interno Apple:  SDKROOT=macosx.internal
+#      log: build-logs/xnu-build-macosx-internal.log
+#   2) SDK pubblico Xcode: SDKROOT=macosx
+#      log: build-logs/xnu-build-macosx.log
+# L'SDK interno e' assente nel runner pubblico, quindi il primo
+# tentativo puo' fallire: il secondo viene eseguito comunque e i
+# log di entrambi vengono caricati come artefatto.
 name: Build XNU Darwin 22 ARM64
 
 on:
@@ -28,6 +33,8 @@ jobs:
           sw_vers
           xcodebuild -version
           xcrun --show-sdk-path || true
+          xcrun --sdk macosx --show-sdk-path || true
+          xcrun --sdk macosx.internal --show-sdk-path || true
           uname -a
           ls -la
 
@@ -56,25 +63,45 @@ jobs:
           cp -R progetto/loader progetto/patches xnu/exynos7885-overlay/ || true
           ls -la xnu/exynos7885-overlay/
 
-      - name: Tentativo build kernel XNU ARM64 DEVELOPMENT
-        id: xnu_build
+      - name: "Tentativo 1: build kernel XNU ARM64 DEVELOPMENT (SDK interno macosx.internal)"
+        id: xnu_build_internal
         run: |
           set +e
+          mkdir -p build-logs
           cd xnu
-          make SDKROOT=macosx.internal ARCH_CONFIGS=ARM64 \
-            KERNEL_CONFIGS=DEVELOPMENT 2>&1 | tee ../build-logs/xnu-build.log
+          make SDKROOT=macosx.internal \
+            ARCH_CONFIGS=ARM64 KERNEL_CONFIGS=DEVELOPMENT \
+            TARGET_CONFIGS="t8020 t8101 t6000" \
+            2>&1 | tee ../build-logs/xnu-build-macosx-internal.log
           code=${PIPESTATUS[0]}
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          echo "Build XNU exit code: $code"
+          echo "SDK macosx.internal: exit code $code"
+          exit 0
+
+      - name: "Tentativo 2: build kernel XNU ARM64 DEVELOPMENT (SDK pubblico macosx)"
+        id: xnu_build_public
+        if: always()
+        run: |
+          set +e
+          mkdir -p build-logs
+          cd xnu
+          make SDKROOT=macosx \
+            ARCH_CONFIGS=ARM64 KERNEL_CONFIGS=DEVELOPMENT \
+            TARGET_CONFIGS="t8020 t8101 t6000" \
+            2>&1 | tee ../build-logs/xnu-build-macosx.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "SDK macosx: exit code $code"
           exit 0
 
       - name: Raccogli log e oggetti overlay
         if: always()
         run: |
           mkdir -p artifacts
-          cp -R build-logs/. artifacts/ || true
-          cp -R progetto/build/overlay-obj artifacts/ || true
-          ls -la artifacts/
+          cp build-logs/. artifacts/ 2>/dev/null || cp -R build-logs/. artifacts/ || true
+          mkdir -p artifacts/overlay-obj
+          find progetto/build -type f -exec cp {} artifacts/overlay-obj/ \; 2>/dev/null || true
+          ls -laR artifacts/ || true
 
       - name: Carica artefatto log
         if: always()
@@ -82,17 +109,19 @@ jobs:
         with:
           name: xnu-darwin22-build-logs
           path: artifacts/
-          if-no-files-found: warn
           retention-days: 14
+          if-no-files-found: warn
 
-      - name: Esito build
+      - name: Esito build kernel
         if: always()
         run: |
-          code="${{ steps.xnu_build.outputs.exit_code }}"
-          echo "Exit code build XNU: $code"
-          if [ "$code" != "0" ]; then
-            echo "Build fallita: leggi xnu-build.log nell'artefatto."
-            echo "Causa attesa: SDK interno Apple macosx.internal assente nel runner."
-            exit 1
+          internal="${{ steps.xnu_build_internal.outputs.exit_code }}"
+          public="${{ steps.xnu_build_public.outputs.exit_code }}"
+          echo "SDK interno macosx.internal: exit code $internal (log build-logs/xnu-build-macosx-internal.log)"
+          echo "SDK pubblico macosx:          exit code $public (log build-logs/xnu-build-macosx.log)"
+          if [ "$internal" = "0" ] || [ "$public" = "0" ]; then
+            echo "Almeno un tentativo di build kernel e' riuscito."
+            exit 0
           fi
-          echo "Build riuscita: artefatto caricato."
+          echo "::error::Entrambi i tentativi di build kernel sono falliti (macosx.internal=$internal, macosx=$public). Vedi i log separati nell'artefatto."
+          exit 1
