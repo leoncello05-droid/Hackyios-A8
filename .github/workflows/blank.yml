@@ -1,0 +1,98 @@
+# Build XNU Darwin 22 (iOS 16) su runner macOS GitHub Actions.
+# Nel repo servono solo: questo workflow + XNU-A8-2018-progetto.zip.
+# Il workflow scompatta lo zip codice da solo dentro il runner.
+# GitHub fornisce il Mac (macOS + Xcode), NON i driver Exynos/Mali:
+# i driver/piattaforma sono nel nostro zip (overlay platform-exynos7885/),
+# compilati a parte come verifica, non ancora integrati nel kernel.
+# La build kernel puo' fallire: XNU chiede SDKROOT=macosx.internal,
+# SDK interno Apple assente nel runner pubblico. Il log viene caricato
+# comunque come artefatto.
+name: Build XNU Darwin 22 ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-xnu:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repo (workflow + zip codice)
+        uses: actions/checkout@v4
+
+      - name: Ambiente Mac del runner
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --show-sdk-path || true
+          uname -a
+          ls -la
+
+      - name: Scompatta lo zip codice
+        run: |
+          mkdir -p progetto build-logs
+          unzip -o XNU-A8-2018-progetto.zip -d progetto
+          ls -la progetto/
+
+      - name: Compila overlay ARM64 (verifica, non nel kernel)
+        run: |
+          cd progetto
+          chmod +x scripts/build-overlay.sh
+          ./scripts/build-overlay.sh 2>&1 | tee ../build-logs/overlay-build.log
+
+      - name: Scarica sorgenti XNU ufficiali Apple (Darwin 22)
+        run: |
+          git clone --depth 1 --branch xnu-8792.81.2 \
+            https://github.com/apple-oss-distributions/xnu.git xnu
+          git -C xnu rev-parse HEAD
+
+      - name: Copia overlay Exynos 7885 nei sorgenti
+        run: |
+          mkdir -p xnu/exynos7885-overlay
+          cp -R progetto/platform-exynos7885/. xnu/exynos7885-overlay/
+          cp -R progetto/loader progetto/patches xnu/exynos7885-overlay/ || true
+          ls -la xnu/exynos7885-overlay/
+
+      - name: Tentativo build kernel XNU ARM64 DEVELOPMENT
+        id: xnu_build
+        run: |
+          set +e
+          cd xnu
+          make SDKROOT=macosx.internal ARCH_CONFIGS=ARM64 \
+            KERNEL_CONFIGS=DEVELOPMENT 2>&1 | tee ../build-logs/xnu-build.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "Build XNU exit code: $code"
+          exit 0
+
+      - name: Raccogli log e oggetti overlay
+        if: always()
+        run: |
+          mkdir -p artifacts
+          cp -R build-logs/. artifacts/ || true
+          cp -R progetto/build/overlay-obj artifacts/ || true
+          ls -la artifacts/
+
+      - name: Carica artefatto log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xnu-darwin22-build-logs
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Esito build
+        if: always()
+        run: |
+          code="${{ steps.xnu_build.outputs.exit_code }}"
+          echo "Exit code build XNU: $code"
+          if [ "$code" != "0" ]; then
+            echo "Build fallita: leggi xnu-build.log nell'artefatto."
+            echo "Causa attesa: SDK interno Apple macosx.internal assente nel runner."
+            exit 1
+          fi
+          echo "Build riuscita: artefatto caricato."
