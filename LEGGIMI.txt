@@ -1,0 +1,54 @@
+XNU A8 2018 - CARICA SOLO QUESTO
+================================
+
+Bro, la cosa semplice: GitHub NON esegue uno zip caricato da solo.
+Serve il file workflow fuori dallo zip, altrimenti Actions non parte.
+
+Per questo questo pacchetto, scompattato, contiene solo 3 elementi:
+
+  1. .github/workflows/build-xnu.yml   <- il workflow (il Mac di GitHub)
+  2. XNU-A8-2018-progetto.zip          <- tutto il codice, chiuso in uno zip
+  3. LEGGIMI.txt                       <- questo file
+
+COSA FARE
+---------
+1. Scompatta questo pacchetto sul PC.
+2. Su GitHub crea un repo nuovo PUBBLICO (minuti Mac gratis),
+   senza README iniziale.
+3. Carica nel repo i 3 elementi qui sopra, cosi' come sono:
+   la cartella .github, lo zip codice e LEGGIMI.txt.
+   Nel repo deve vedersi: .github/workflows/build-xnu.yml
+   Se dal sito la cartella .github non si carica, usa git dal terminale
+   dentro la cartella scompattata:
+     git init
+     git add .
+     git commit -m "XNU A8 2018"
+     git branch -M main
+     git remote add origin URL-DEL-TUO-REPO
+     git push -u origin main
+4. Sul repo apri la scheda Actions.
+5. A sinistra scegli "Build XNU Darwin 22 ARM64".
+6. Premi "Run workflow" e conferma.
+
+COSA FA DA SOLO
+---------------
+Dentro il Mac di GitHub il workflow:
+- scompatta XNU-A8-2018-progetto.zip da solo;
+- compila il nostro overlay ARM64 (piattaforma/driver Exynos 7885)
+  con scripts/build-overlay.sh, come verifica;
+- scarica i sorgenti XNU ufficiali Apple, tag xnu-8792.81.2
+  (Darwin 22, la serie di iOS 16);
+- prova a compilare il kernel XNU ARM64;
+- carica l'artefatto "xnu-darwin22-build-logs" con i log.
+
+A fine run scarica l'artefatto e leggi xnu-build.log.
+Se va rosso per SDK interno Apple "macosx.internal" mancante,
+e' il blocco atteso: mandami il log e lo leggiamo insieme.
+
+ONESTO
+------
+- GitHub fornisce il Mac con Xcode, NON i driver: i driver/piattaforma
+  Exynos sono i nostri, dentro lo zip codice.
+- L'overlay viene compilato a parte come verifica, non e' ancora
+  integrato nel kernel e nessun driver e' provato sul telefono.
+- Niente file proprietari Apple/Samsung, niente IPSW in questo pacchetto.
